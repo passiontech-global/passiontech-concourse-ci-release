@@ -2,7 +2,7 @@
 
 Public release channel for [`passiontech-concourse-ci`](https://github.com/passiontech-global/passiontech-concourse-ci) (private source repo).
 
-GitHub Actions builds the static `x86_64-linux-musl` `ci-tool` binary from a source ref and publishes it as a public GitHub Release here.
+GitHub Actions builds the static `x86_64-linux-musl` and `aarch64-linux-musl` `ci-tool` and `ci-review` binaries from a source ref and publishes them as a public GitHub Release here.
 
 ## Releases
 
@@ -10,9 +10,11 @@ Each release contains:
 
 | Asset | Contents |
 |-------|----------|
-| `ci-tool-linux-x86_64` | Raw static binary (`chmod +x` and run) |
-| `ci-tool-linux-x86_64.tar.gz` | Same binary, tarred |
-| `SHA256SUMS.txt` | Checksums for both |
+| `ci-tool-linux-x86_64` / `ci-tool-linux-aarch64` | Raw static `ci-tool` binary (`chmod +x` and run) |
+| `ci-tool-linux-x86_64.tar.gz` / `ci-tool-linux-aarch64.tar.gz` | Same `ci-tool` binary, tarred |
+| `ci-review-linux-x86_64` / `ci-review-linux-aarch64` | Raw static `ci-review` binary (`run-code-review`, `triage`) |
+| `ci-review-linux-x86_64.tar.gz` / `ci-review-linux-aarch64.tar.gz` | Same `ci-review` binary, tarred |
+| `SHA256SUMS.txt` | Checksums for all 8 assets |
 
 Install:
 
@@ -37,7 +39,7 @@ gh api repos/passiontech-global/passiontech-concourse-ci-release/dispatches \
 ```
 
 Payload fields: `ref` (default `main`), `version` (empty → auto semver),
-`prerelease` (default `false`). The caller needs a token with `repo` scope on
+`prerelease` (default `false`), `runtime_only` (default `true`). The caller needs a token with `repo` scope on
 this repository — e.g. a `push` workflow in the source repo can fire it on
 every commit.
 
@@ -73,6 +75,7 @@ gh workflow run release.yml \
 | `ref` | `main` | Source branch/tag/SHA to build |
 | `version` | *(empty)* | Release tag. Empty → auto semver bump |
 | `prerelease` | `false` | Mark release as prerelease |
+| `runtime_only` | `true` | Build `ci-tool` without maintainer subcommands |
 
 ## Secrets
 
@@ -85,7 +88,7 @@ gh workflow run release.yml \
 `.github/workflows/release.yml`: checkout this repo (`meta/`) + source repo
 (`source/`, full history) → install Zig (pinned by `source/mise.toml`) and
 git-cliff (pinned by `meta/mise.toml`) → compute version + changelog via
-`cliff.toml` → `zig build release` → smoke test → package →
+`cliff.toml` → `zig build` (`x86_64-linux-musl` + `aarch64-linux-musl`, emitting `ci-tool` + `ci-review`) → smoke test → package →
 `gh release create`.
 
 Action references are pinned to commit SHAs. Runs are serialized via a

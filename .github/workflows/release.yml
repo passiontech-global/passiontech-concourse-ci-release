@@ -27,6 +27,10 @@ on:
         description: "Mark the GitHub release as a prerelease"
         type: boolean
         default: false
+      runtime_only:
+        description: "Build ci-tool without maintainer subcommands"
+        type: boolean
+        default: true
   repository_dispatch:
     types: [build-release]
 
@@ -54,17 +58,20 @@ jobs:
             ref=$(jq -r '.ref // "main"' <<<"$PAYLOAD")
             version=$(jq -r '.version // ""' <<<"$PAYLOAD")
             prerelease=$(jq -r '.prerelease // false' <<<"$PAYLOAD")
+            runtime_only=$(jq -r 'if has("runtime_only") then .runtime_only else true end' <<<"$PAYLOAD")
           elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             ref="${{ inputs.ref }}"
             version="${{ inputs.version }}"
             prerelease="${{ inputs.prerelease }}"
+            runtime_only="${{ inputs.runtime_only }}"
           else
-            ref="main"; version=""; prerelease="false"
+            ref="main"; version=""; prerelease="false"; runtime_only="true"
           fi
           [ -n "$ref" ] || ref="main"
           echo "src_ref=$ref" >>"$GITHUB_OUTPUT"
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >>"$GITHUB_OUTPUT"
+          echo "runtime_only=$runtime_only" >>"$GITHUB_OUTPUT"
 
       - name: Checkout release repo (cliff.toml)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,27 +155,50 @@ jobs:
           echo "REL_PRERELEASE=${{ steps.vars.outputs.prerelease }}" >>"$GITHUB_ENV"
           echo "SRC_SHA=$src_sha" >>"$GITHUB_ENV"
 
-      - name: Build ci-tool
+      - name: Build ci-tool and ci-review (x86_64 + aarch64)
         working-directory: source
-        run: mise exec zig -- zig build release -Dversion="$REL_VERSION"
-
-      - name: Smoke test binary
-        working-directory: source
-        run: |
-          file bin/ci-tool
-          ./bin/ci-tool --version
-          ./bin/ci-tool version
-          ./bin/ci-tool help >/dev/null
-
-      - name: Package assets
-        working-directory: source
+        env:
+          RUNTIME_ONLY: ${{ steps.vars.outputs.runtime_only }}
         run: |
           set -euo pipefail
-          mkdir -p ../dist
-          cp bin/ci-tool "../dist/ci-tool-linux-x86_64"
-          tar -czf "../dist/ci-tool-linux-x86_64.tar.gz" -C bin ci-tool
-          (cd ../dist && sha256sum ci-tool-linux-x86_64 ci-tool-linux-x86_64.tar.gz > SHA256SUMS.txt)
-          cat ../dist/SHA256SUMS.txt
+          extra_args=("-Dversion=$REL_VERSION")
+          if [ "$RUNTIME_ONLY" = "true" ]; then
+            extra_args+=("-Druntime-only=true")
+          fi
+          mise exec zig -- zig build --prefix ../stage-x86_64 -Dtarget=x86_64-linux-musl "${extra_args[@]}"
+          mise exec zig -- zig build --prefix ../stage-arm64 -Dtarget=aarch64-linux-musl "${extra_args[@]}"
+
+      - name: Smoke test binaries
+        run: |
+          set -euo pipefail
+          file stage-x86_64/bin/ci-tool stage-x86_64/bin/ci-review
+          file stage-arm64/bin/ci-tool stage-arm64/bin/ci-review
+          ./stage-x86_64/bin/ci-tool --version
+          ./stage-x86_64/bin/ci-tool version
+          ./stage-x86_64/bin/ci-tool help >/dev/null
+          ./stage-x86_64/bin/ci-review --version
+          ./stage-x86_64/bin/ci-review review-source-hash
+          ./stage-x86_64/bin/ci-review help >/dev/null
+
+      - name: Package assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for pair in "x86_64:stage-x86_64" "aarch64:stage-arm64"; do
+            arch="${pair%%:*}"
+            stage="${pair#*:}"
+            for bin in ci-tool ci-review; do
+              cp "$stage/bin/$bin" "dist/${bin}-linux-${arch}"
+              tar -czf "dist/${bin}-linux-${arch}.tar.gz" -C "$stage/bin" "$bin"
+            done
+          done
+          (cd dist && sha256sum \
+            ci-tool-linux-x86_64 ci-tool-linux-x86_64.tar.gz \
+            ci-tool-linux-aarch64 ci-tool-linux-aarch64.tar.gz \
+            ci-review-linux-x86_64 ci-review-linux-x86_64.tar.gz \
+            ci-review-linux-aarch64 ci-review-linux-aarch64.tar.gz \
+            > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
 
       - name: Publish GitHub release
         env:

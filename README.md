@@ -16,6 +16,12 @@ Each release contains:
 | `ci-review-linux-x86_64.tar.gz` / `ci-review-linux-aarch64.tar.gz` | Same `ci-review` binary, tarred |
 | `SHA256SUMS.txt` | Checksums for all 8 assets |
 
+Container image (GHCR, multi-arch `linux/amd64` + `linux/arm64`, built when `docker/github-pr-resource/Dockerfile` exists on the source ref):
+
+- `ghcr.io/passiontech-global/passiontech-concourse-ci-release/github-pr-resource:<version>` (without leading `v`, plus `latest` for non-prerelease builds)
+
+After the first push, set the GHCR package visibility to **Public** once in GitHub Package Settings so Concourse `registry-image` can pull unauthenticated.
+
 Install:
 
 ```sh

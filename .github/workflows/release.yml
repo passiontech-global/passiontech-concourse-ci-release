@@ -36,6 +36,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 concurrency:
   group: release-ci-tool
@@ -199,6 +200,47 @@ jobs:
             ci-review-linux-aarch64 ci-review-linux-aarch64.tar.gz \
             > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
+
+      - name: Build & push github-pr-resource image (GHCR, multi-arch)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_REPO: ghcr.io/passiontech-global/passiontech-concourse-ci-release/github-pr-resource
+        run: |
+          set -euo pipefail
+          if [ ! -f source/docker/github-pr-resource/Dockerfile ]; then
+            echo "source/docker/github-pr-resource/Dockerfile not present at $SRC_SHA; skipping image build."
+            exit 0
+          fi
+          rm -rf pr-resource-ctx
+          mkdir -p pr-resource-ctx/bin-stage pr-resource-ctx/docker/github-pr-resource
+          cp stage-x86_64/bin/ci-tool pr-resource-ctx/bin-stage/ci-tool-amd64
+          cp stage-arm64/bin/ci-tool pr-resource-ctx/bin-stage/ci-tool-arm64
+          cp source/docker/github-pr-resource/Dockerfile pr-resource-ctx/docker/github-pr-resource/
+          cp source/docker/github-pr-resource/check source/docker/github-pr-resource/in source/docker/github-pr-resource/out \
+            pr-resource-ctx/docker/github-pr-resource/
+          chmod 0755 pr-resource-ctx/docker/github-pr-resource/check \
+            pr-resource-ctx/docker/github-pr-resource/in \
+            pr-resource-ctx/docker/github-pr-resource/out
+
+          img_tag="${REL_VERSION#v}"
+          tag_args=(-t "${IMAGE_REPO}:${img_tag}")
+          if [ "$REL_PRERELEASE" != "true" ]; then
+            tag_args+=(-t "${IMAGE_REPO}:latest")
+          fi
+
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          docker buildx create --use --driver docker-container --name pr-res-builder >/dev/null
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            -f pr-resource-ctx/docker/github-pr-resource/Dockerfile \
+            --build-arg CI_TOOL_DIR=bin-stage \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${SRC_SHA}" \
+            --label "org.opencontainers.image.version=${REL_VERSION}" \
+            "${tag_args[@]}" \
+            --push \
+            pr-resource-ctx
 
       - name: Publish GitHub release
         env:
